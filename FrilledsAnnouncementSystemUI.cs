@@ -19,6 +19,12 @@ public class FrilledsAnnouncementSystemUI : MonoBehaviour
     public CanvasGroup panelCanvasGroup;
     [Header("Poll UI")]
     public Text pollText;
+    public Text pollRemainingText;
+    public GameObject pollUIRoot;
+#if TMP_PRESENT || TEXTMESHPRO_PRESENT
+    public TMP_Text tmpPollText;
+    public TMP_Text tmpPollRemainingText;
+#endif
     public float pollRefreshSeconds = 5f;
     [Header("Poll Input")]
     public float leftThreshold = -0.65f;
@@ -107,7 +113,7 @@ public class FrilledsAnnouncementSystemUI : MonoBehaviour
                     {
                         lastSeenCount = item.createdAt;
                         latest = item.message;
-                        DisplayAnnouncement(item.message, item.sender);
+                        DisplayAnnouncement(item.message, !string.IsNullOrEmpty(item.sender) ? item.sender : (!string.IsNullOrEmpty(item.username) ? item.username : item.displayName));
                     }
                 }
                 else
@@ -132,18 +138,68 @@ public class FrilledsAnnouncementSystemUI : MonoBehaviour
             {
                 PollResponse data = null;
                 try { data = JsonUtility.FromJson<PollResponse>(req.downloadHandler.text); } catch { }
-                if (data != null && data.poll != null)
+                if (data != null && data.poll != null && data.poll.options != null && data.poll.options.Length >= 2)
                 {
-                    if (pollText && !pollText.gameObject.activeSelf) pollText.gameObject.SetActive(true);
+                    SetPollUIActive(true);
                     if (activePollId != data.poll.id) { activePollId = data.poll.id; votedPoll = false; }
-                    if (pollText) pollText.text = "POLL: " + data.poll.question + "\nPush LEFT + click left joystick to vote for: " + data.poll.options[0] + "\n" + data.poll.options[1] + "\nVotes: " + data.poll.votes[0] + " / " + data.poll.votes[1];
+                    string pollStarter = !string.IsNullOrEmpty(data.poll.startedBy) ? data.poll.startedBy : (!string.IsNullOrEmpty(data.poll.creator) ? data.poll.creator : (!string.IsNullOrEmpty(data.poll.sender) ? data.poll.sender : (!string.IsNullOrEmpty(data.poll.username) ? data.poll.username : (!string.IsNullOrEmpty(data.poll.displayName) ? data.poll.displayName : "Unknown"))));
+                    string vote0 = data.poll.votes != null && data.poll.votes.Length > 0 ? data.poll.votes[0].ToString() : "0";
+                    string vote1 = data.poll.votes != null && data.poll.votes.Length > 1 ? data.poll.votes[1].ToString() : "0";
+                    string separator = "---------------------------------------------------";
+                    SetPollText("Poll started by " + pollStarter + "\n" + data.poll.question + "\n\n" + separator + "\n\n" + data.poll.options[0] + "\nVotes: " + vote0 + "\n\n" + separator + "\n\n" + data.poll.options[1] + "\nVotes: " + vote1);
+                    SetPollRemainingText(data.poll.expiresAt > 0 ? FormatRemaining(data.poll.expiresAt) : "");
                     CheckPollInput(data.poll);
                 }
-                else { if (pollText) { pollText.text = ""; if (pollText.gameObject.activeSelf) pollText.gameObject.SetActive(false); } activePollId = ""; votedPoll = false; }
+                else { SetPollText(""); SetPollRemainingText(""); SetPollUIActive(false); activePollId = ""; votedPoll = false; }
             }
             req.Dispose();
             yield return new WaitForSeconds(Mathf.Max(2f, pollRefreshSeconds));
         }
+    }
+
+
+    void SetPollText(string value)
+    {
+        if (pollText) pollText.text = value;
+#if TMP_PRESENT || TEXTMESHPRO_PRESENT
+        if (tmpPollText) tmpPollText.text = value;
+#endif
+    }
+
+    void SetPollRemainingText(string value)
+    {
+        if (pollRemainingText) pollRemainingText.text = value;
+#if TMP_PRESENT || TEXTMESHPRO_PRESENT
+        if (tmpPollRemainingText) tmpPollRemainingText.text = value;
+#endif
+    }
+
+    string FormatRemaining(long expiresAtMs)
+    {
+        long seconds = Mathf.Max(0, (int)Mathf.Ceil((expiresAtMs - System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 1000f));
+        long minutes = seconds / 60;
+        long remainder = seconds % 60;
+        return "Vote remaining: " + (minutes > 0 ? minutes + "m " : "") + remainder + "s";
+    }
+
+    void SetPollUIActive(bool active)
+    {
+        GameObject root = pollUIRoot ? pollUIRoot : (pollText ? pollText.gameObject : null);
+#if TMP_PRESENT || TEXTMESHPRO_PRESENT
+        if (!root && tmpPollText) root = tmpPollText.gameObject;
+#endif
+        if (!root) return;
+        if (active)
+        {
+            Transform t = root.transform;
+            while (t != null)
+            {
+                if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
+                if (t.GetComponent<Canvas>() != null) break;
+                t = t.parent;
+            }
+        }
+        else root.SetActive(false);
     }
 
     void CheckPollInput(PollData poll)
@@ -167,8 +223,8 @@ public class FrilledsAnnouncementSystemUI : MonoBehaviour
         req.SetRequestHeader("Content-Type", "application/json");
         req.timeout = 10;
         yield return req.SendWebRequest();
-        if (req.result == UnityWebRequest.Result.Success) { votedPoll = true; if (pollText) pollText.text += "\nVOTE SUBMITTED"; }
-        else if (pollText) pollText.text += "\nVote failed: " + req.error;
+        if (req.result == UnityWebRequest.Result.Success) { votedPoll = true; SetPollText((pollText ? pollText.text : "") + "\nVOTE SUBMITTED"); }
+        else SetPollText((pollText ? pollText.text : "") + "\nVote failed: " + req.error);
         req.Dispose();
     }
 
@@ -317,7 +373,7 @@ public class FrilledsAnnouncementSystemUI : MonoBehaviour
     }
 
     [System.Serializable] class PollResponse { public PollData poll; }
-    [System.Serializable] class PollData { public string id; public string question; public string[] options; public int[] votes; }
+    [System.Serializable] class PollData { public string id; public string question; public string[] options; public int[] votes; public string startedBy; public string creator; public string sender; public string username; public string displayName; public long expiresAt; }
 
     [System.Serializable]
     class AnnouncementResponse
@@ -330,6 +386,8 @@ public class FrilledsAnnouncementSystemUI : MonoBehaviour
     {
         public string message;
         public string sender;
+        public string username;
+        public string displayName;
         public long createdAt;
     }
 }
